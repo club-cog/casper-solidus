@@ -1,5 +1,5 @@
 module Spree
-  class PaymentCaptureEvent < Spree::Base
+  class PaymentCaptureEvent < Spree::Payments::Record
     belongs_to :payment, class_name: 'Spree::Payment'
 
     def display_amount

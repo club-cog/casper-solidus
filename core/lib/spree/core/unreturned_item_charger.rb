@@ -73,15 +73,16 @@ module Spree
     end
 
     def set_order_payment
-      unless new_order.payments.present?
-        card_to_reuse = @original_order.valid_credit_cards.first
-        card_to_reuse = @original_order.user.credit_cards.default.first if !card_to_reuse && @original_order.user
-        new_order.payments.create!(
-          payment_method_id: card_to_reuse.try(:payment_method_id),
-          source: card_to_reuse,
-          amount: new_order.total
-        )
-      end
+      return if Spree::Payments.any_payments_for?(new_order)
+
+      card_to_reuse = @original_order.valid_credit_cards.first
+      card_to_reuse = @original_order.user.credit_cards.default.first if !card_to_reuse && @original_order.user
+      Spree::Payments.create_payment!(
+        new_order,
+        payment_method_id: card_to_reuse.try(:payment_method_id),
+        source: card_to_reuse,
+        amount: new_order.total
+      )
     end
 
     def create_new_rma

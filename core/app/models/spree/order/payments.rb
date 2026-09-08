@@ -1,52 +1,36 @@
 module Spree
   class Order < Spree::Base
+    # Order-side entry points into the Payments context. They exist because
+    # the checkout state machine calls them on the order; the work itself
+    # happens behind the {Spree::Payments} facade.
     module Payments
-      # processes any pending payments and must return a boolean as it's
-      # return value is used by the checkout state_machine to determine
-      # success or failure of the 'complete' event for the order
-      #
-      # Returns:
-      #
-      # - true if all pending payments processed successfully
-      #
-      # - true if a payment failed, ie. raised a GatewayError
-      #   which gets rescued and converted to TRUE when
-      #   :allow_checkout_gateway_error is set to true
-      #
-      # - false if a payment failed, ie. raised a GatewayError
-      #   which gets rescued and converted to FALSE when
-      #   :allow_checkout_on_gateway_error is set to false
-      #
+      # Processes any pending payments. Returns a boolean used by the checkout
+      # state machine to determine success or failure of the order's
+      # 'complete' event.
       def process_payments!
-        process_payments_with(:process!)
+        refreshing_payment_total { ::Spree::Payments.process_order_payments!(self) }
       end
 
       def authorize_payments!
-        process_payments_with(:authorize!)
+        refreshing_payment_total { ::Spree::Payments.authorize_order_payments!(self) }
       end
 
       def capture_payments!
-        process_payments_with(:purchase!)
+        refreshing_payment_total { ::Spree::Payments.capture_order_payments!(self) }
       end
 
       def unprocessed_payments
-        payments.select(&:checkout?)
+        ::Spree::Payments.unprocessed_payments_for(self)
       end
 
       private
 
-      def process_payments_with(method)
-        # Don't run if there is nothing to pay.
-        return true if payment_total >= total
-
-        unprocessed_payments.each do |payment|
-          break if payment_total >= total
-
-          payment.public_send(method)
-        end
-      rescue Core::GatewayError => e
-        result = !!Spree::Config[:allow_checkout_on_gateway_error]
-        errors.add(:base, e.message) && (return result)
+      # Payment events update the order asynchronously from this instance's
+      # point of view, so pull the fresh total before the state machine reads it.
+      def refreshing_payment_total
+        yield
+      ensure
+        updater.update_payment_total
       end
     end
   end

@@ -29,13 +29,8 @@ module Spree
     private
 
     def create_refund(reimbursement, payment, amount, simulate)
-      refund = reimbursement.refunds.build({
-        payment: payment,
-        amount: amount,
-        reason: Spree::RefundReason.return_processing_reason
-      })
-
-      simulate ? refund.readonly! : refund.save!
+      refund = Spree::Payments.build_refund(reimbursement, payment, amount)
+      simulate ? refund.readonly! : Spree::Payments.create_refund!(refund)
       refund
     end
 

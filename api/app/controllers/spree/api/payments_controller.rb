@@ -6,7 +6,7 @@ module Spree
       before_action :find_payment, only: [:update, :show, :authorize, :purchase, :capture, :void, :credit]
 
       def index
-        @payments = paginate(@order.payments.ransack(params[:q]).result)
+        @payments = paginate(Spree::Payments.payments_for(@order).ransack(params[:q]).result)
         respond_with(@payments)
       end
 
@@ -63,12 +63,12 @@ module Spree
       end
 
       def find_payment
-        @payment = @order.payments.find(params[:id])
+        @payment = Spree::Payments.find_payment(@order, params[:id])
       end
 
       def perform_payment_action(action, *args)
         authorize! action, Payment
-        @payment.send("#{action}!", *args)
+        Spree::Payments.fire_payment_event!(@payment, action, *args)
         respond_with(@payment, default_template: :show)
       end
 

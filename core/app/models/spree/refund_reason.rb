@@ -1,5 +1,5 @@
 module Spree
-  class RefundReason < Spree::Base
+  class RefundReason < Spree::Payments::Record
     include Spree::NamedType
 
     RETURN_PROCESSING_REASON = 'Return processing'

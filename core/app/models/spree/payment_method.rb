@@ -1,7 +1,7 @@
 module Spree
   # An abstract class which is implemented most commonly as a `Spree::Gateway`.
   #
-  class PaymentMethod < Spree::Base
+  class PaymentMethod < Spree::Payments::Record
     acts_as_paranoid
     acts_as_list
     DISPLAY = [:both, :front_end, :back_end]

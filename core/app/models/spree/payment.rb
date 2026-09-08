@@ -3,7 +3,7 @@ module Spree
   # source (e.g. `Spree::CreditCard`) using a specific payment method (e.g
   # `Solidus::Gateway::Braintree`).
   #
-  class Payment < Spree::Base
+  class Payment < Spree::Payments::Record
     include Spree::Payment::Processing
 
     alias_attribute :identifier, :number
@@ -13,13 +13,14 @@ module Spree
     NON_RISKY_AVS_CODES = ['B', 'D', 'H', 'J', 'M', 'Q', 'T', 'V', 'X', 'Y'].freeze
     RISKY_AVS_CODES     = ['A', 'C', 'E', 'F', 'G', 'I', 'K', 'L', 'N', 'O', 'P', 'R', 'S', 'U', 'W', 'Z'].freeze
 
-    belongs_to :order, class_name: 'Spree::Order', touch: true, inverse_of: :payments
+    # The order is referenced by number only (no foreign key): orders live
+    # outside the payments context. See #order / #order=.
     belongs_to :source, polymorphic: true
     belongs_to :payment_method, -> { with_deleted }, class_name: 'Spree::PaymentMethod', inverse_of: :payments
 
     has_many :offsets, -> { offset_payment }, class_name: "Spree::Payment", foreign_key: :source_id
-    has_many :log_entries, as: :source
-    has_many :state_changes, as: :stateful
+    has_many :log_entries, class_name: 'Spree::Payments::LogEntry', as: :source
+    has_many :state_changes, class_name: 'Spree::Payments::StateChange', as: :stateful
     has_many :capture_events, class_name: 'Spree::PaymentCaptureEvent'
     has_many :refunds, inverse_of: :payment
 
@@ -28,10 +29,10 @@ module Spree
 
     after_save :create_payment_profile, if: :profiles_supported?
 
-    # update the order totals, etc.
-    after_save :update_order
-
-    after_create :create_eligible_credit_event
+    # Order totals, store credit eligibility and state history are updated
+    # by the subscribers of these events (see Spree::Payments::Subscribers).
+    after_create :publish_created
+    after_save :publish_updated
 
     # invalidate previously entered payments
     after_create :invalidate_old_payments
@@ -46,6 +47,7 @@ module Spree
 
     default_scope -> { order(:created_at) }
 
+    scope :for_order, ->(order) { where(order_number: order.number) }
     scope :from_credit_card, -> { where(source_type: 'Spree::CreditCard') }
     scope :with_state, ->(s) { where(state: s.to_s) }
     # "offset" is reserved by activerecord
@@ -94,12 +96,27 @@ module Spree
       end
 
       after_transition do |payment, transition|
-        payment.state_changes.create!(
-          previous_state: transition.from,
-          next_state:     transition.to,
-          name:           'payment'
-        )
+        payment.publish_transition(transition)
       end
+    end
+
+    # @return [Spree::Order, nil] the order this payment was made for
+    def order
+      return @order if @order && @order.number == order_number
+      @order = order_number && Spree::Order.find_by(number: order_number)
+    end
+
+    def order=(order)
+      @order = order
+      self.order_number = order && order.number
+    end
+
+    def publish_transition(transition)
+      publish(
+        "payment.#{transition.to}",
+        'previous_state' => transition.from,
+        'next_state' => transition.to
+      )
     end
 
     # @return [String] this payment's response code
@@ -251,19 +268,43 @@ WARN
     end
 
     def invalidate_old_payments
-      if !store_credit? && !['invalid', 'failed'].include?(state)
-        order.payments.select do |payment|
-          payment.state == 'checkout' &&
-            payment.payment_method_id == payment_method.try!(:id) &&
-            payment.id != id
-        end.each(&:invalidate!)
-      end
+      return if store_credit? || ['invalid', 'failed'].include?(state)
+
+      Spree::Payments.invalidate_payments!(Spree::Payments.checkout_payments_for_payment_method(self))
     end
 
-    def update_order
-      if order.completed? || completed? || void?
-        order.update!
-      end
+    def publish_created
+      publish('payment.created')
+    end
+
+    def publish_updated
+      publish('payment.updated')
+    end
+
+    def publish(name, extra_payload = {})
+      Spree::Payments::Publisher.publish(name, event_payload.merge(extra_payload))
+    end
+
+    def event_payload
+      {
+        'payment_id' => id,
+        'payment_number' => number,
+        'order_number' => order_number,
+        'state' => state,
+        'amount' => amount.to_s,
+        'response_code' => response_code,
+        'source_type' => source_type,
+        'source_id' => source_id,
+        'store_credit_id' => store_credit_source_id
+      }
+    end
+
+    # When cancelling an order, a payment with the negative amount of the
+    # payment total is created to refund the customer. That payment has a
+    # source of itself (Spree::Payment) no matter the type of payment getting
+    # refunded, hence the additional check on the source class.
+    def store_credit_source_id
+      source_id if store_credit? && source.is_a?(Spree::StoreCredit)
     end
 
     # Necessary because some payment gateways will refuse payments with
@@ -280,21 +321,6 @@ WARN
 
     def generate_identifier
       Array.new(8){ IDENTIFIER_CHARS.sample }.join
-    end
-
-    def create_eligible_credit_event
-      # When cancelling an order, a payment with the negative amount
-      # of the payment total is created to refund the customer. That
-      # payment has a source of itself (Spree::Payment) no matter the
-      # type of payment getting refunded, hence the additional check
-      # if the source is a store credit.
-      if store_credit? && source.is_a?(Spree::StoreCredit)
-        source.update_attributes!({
-          action: Spree::StoreCredit::ELIGIBLE_ACTION,
-          action_amount: amount,
-          action_authorization_code: response_code
-        })
-      end
     end
   end
 end

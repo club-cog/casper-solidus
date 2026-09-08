@@ -1,7 +1,7 @@
 module Spree
   # The default `source` of a `Spree::Payment`.
   #
-  class CreditCard < Spree::Base
+  class CreditCard < Spree::Payments::Record
     belongs_to :payment_method
     belongs_to :user, class_name: Spree.user_class, foreign_key: 'user_id'
     belongs_to :address

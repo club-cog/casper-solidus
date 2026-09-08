@@ -21,7 +21,7 @@ class Spree::ReimbursementType::StoreCredit < Spree::ReimbursementType
     private
 
     def store_credit_payments(reimbursement)
-      reimbursement.order.payments.completed.store_credits
+      Spree::Payments.completed_store_credit_payments_for(reimbursement.order)
     end
   end
 end

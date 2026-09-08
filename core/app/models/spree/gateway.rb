@@ -52,7 +52,7 @@ module Spree
     end
 
     def sources_by_order(order)
-      source_ids = order.payments.where(payment_method_id: id).pluck(:source_id).uniq
+      source_ids = Spree::Payments.source_ids_for_payment_method(order, id)
       payment_source_class.where(id: source_ids).with_payment_profile
     end
 

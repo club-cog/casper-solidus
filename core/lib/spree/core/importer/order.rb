@@ -126,7 +126,7 @@ module Spree
         def self.create_payments_from_params(payments_hash, order)
           return [] unless payments_hash
           payments_hash.each do |p|
-            payment = order.payments.build order: order
+            payment = Spree::Payments.build_payment(order)
             payment.amount = p[:amount].to_f
             # Order API should be using state as that's the normal payment field.
             # spree_wombat serializes payment state as status so imported orders should fall back to status field.

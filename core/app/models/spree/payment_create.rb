@@ -22,7 +22,7 @@ module Spree
     # Build the new Payment
     # @return [Payment] a new (unpersisted) Payment
     def build
-      @payment ||= order.payments.new
+      @payment ||= Spree::Payment.new(order: order)
       @payment.request_env = @request_env if @request_env
       @payment.attributes = @attributes
 

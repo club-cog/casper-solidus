@@ -1,7 +1,7 @@
 module Spree
   class OrderUpdater
     attr_reader :order
-    delegate :payments, :line_items, :adjustments, :all_adjustments, :shipments, :update_hooks, :quantity, to: :order
+    delegate :line_items, :adjustments, :all_adjustments, :shipments, :update_hooks, :quantity, to: :order
 
     def initialize(order)
       @order = order
@@ -63,7 +63,7 @@ module Spree
     end
 
     def update_payment_total
-      order.payment_total = payments.completed.includes(:refunds).map { |payment| payment.amount - payment.refunds.sum(:amount) }.sum
+      order.payment_total = Spree::Payments.payment_total_for(order)
     end
 
     def update_shipment_total
@@ -146,7 +146,7 @@ module Spree
     # The +payment_state+ value helps with reporting, etc. since it provides a quick and easy way to locate Orders needing attention.
     def update_payment_state
       last_state = order.payment_state
-      if payments.present? && payments.valid.size == 0 && order.outstanding_balance != 0
+      if Spree::Payments.any_payments_for?(order) && !Spree::Payments.any_valid_payments_for?(order) && order.outstanding_balance != 0
         order.payment_state = 'failed'
       elsif order.state == 'canceled' && order.payment_total == 0
         order.payment_state = 'void'

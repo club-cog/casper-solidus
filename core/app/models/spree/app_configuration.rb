@@ -169,6 +169,16 @@ module Spree
     #   @return [Integer] the number of days to look back for fully-shipped/cancelled orders in order to charge for them
     preference :order_capturing_time_window, :integer, default: 14
 
+    # @!attribute [rw] payments_service_enabled
+    #   @return [Boolean] route Spree::Payments through the remote Payments
+    #   service instead of the in-process ActiveRecord models. (default: +false+)
+    preference :payments_service_enabled, :boolean, default: false
+
+    # @!attribute [rw] payments_service_url
+    #   @return [String] base URL of the Payments service used when
+    #   payments_service_enabled is true.
+    preference :payments_service_url, :string, default: 'http://localhost:3001'
+
     # @!attribute [rw] max_level_in_taxons_menu
     #   @return [Integer] maximum nesting level in taxons menu (default: +1+)
     preference :max_level_in_taxons_menu, :integer, default: 1
