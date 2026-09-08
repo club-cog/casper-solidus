@@ -8,6 +8,20 @@ module Spree
 
       rescue_from Spree::Core::GatewayError, with: :spree_core_gateway_error
 
+      # Refunds are persisted and sent to the gateway by the Payments facade
+      # rather than by model callbacks on save.
+      def create
+        @object.attributes = permitted_resource_params
+        if @object.valid?
+          Spree::Payments.create_refund!(@object)
+          flash[:success] = flash_message_for(@object, :successfully_created)
+          redirect_to location_after_save
+        else
+          flash.now[:error] = @object.errors.full_messages.join(", ")
+          render :new
+        end
+      end
+
       private
 
       def location_after_save

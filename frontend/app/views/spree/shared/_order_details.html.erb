@@ -32,7 +32,7 @@
     <div class="columns omega four">
       <h6><%= Spree.t(:payment_information) %> <%= link_to "(#{Spree.t('actions.edit')})", checkout_state_path(:payment) unless order.completed? %></h6>
       <div class="payment-info">
-        <% order.payments.valid.each do |payment| %>
+        <% Spree::Payments.valid_payments_for(order).each do |payment| %>
           <%= render payment %><br/>
         <% end %>
       </div>

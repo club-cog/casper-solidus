@@ -12,11 +12,8 @@ class Spree::Wallet::DefaultPaymentBuilder
   def build
     credit_card = order.user.try!(:default_credit_card)
 
-    if credit_card.try!(:valid?) && order.payments.from_credit_card.count == 0
-      Spree::Payment.new(
-        payment_method_id: credit_card.payment_method_id,
-        source: credit_card,
-      )
+    if credit_card.try!(:valid?) && Spree::Payments.credit_card_payments_count_for(order) == 0
+      Spree::Payments.build_payment(order, payment_method_id: credit_card.payment_method_id, source: credit_card)
     end
   end
 

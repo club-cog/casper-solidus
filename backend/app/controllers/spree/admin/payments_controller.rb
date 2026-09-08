@@ -12,13 +12,13 @@ module Spree
       respond_to :html
 
       def index
-        @payments = @order.payments.includes(refunds: :reason)
-        @refunds = @payments.flat_map(&:refunds)
+        @payments = Spree::Payments.payments_for(@order)
+        @refunds = Spree::Payments.refunds_for(@order)
         redirect_to new_admin_order_payment_url(@order) if @payments.empty?
       end
 
       def new
-        @payment = @order.payments.build
+        @payment = Spree::Payments.build_payment(@order)
       end
 
       def create
@@ -32,7 +32,7 @@ module Spree
             if @order.completed?
               # If the order was already complete then go ahead and process the payment
               # (auth and/or capture depending on payment method configuration)
-              @payment.process! if @payment.checkout?
+              Spree::Payments.fire_payment_event!(@payment, :process) if @payment.checkout?
             else
               # Transition order as far as it will go.
               while @order.next; end
@@ -55,7 +55,7 @@ module Spree
 
         # Because we have a transition method also called void, we do this to avoid conflicts.
         event = "void_transaction" if event == "void"
-        if @payment.send("#{event}!")
+        if Spree::Payments.fire_payment_event!(@payment, event)
           flash[:success] = Spree.t(:payment_updated)
         else
           flash[:error] = Spree.t(:cannot_perform_operation)

@@ -1,10 +1,10 @@
 module Spree
-  class Refund < Spree::Base
+  class Refund < Spree::Payments::Record
     belongs_to :payment, inverse_of: :refunds
     belongs_to :reason, class_name: 'Spree::RefundReason', foreign_key: :refund_reason_id
     belongs_to :reimbursement, inverse_of: :refunds
 
-    has_many :log_entries, as: :source
+    has_many :log_entries, class_name: 'Spree::Payments::LogEntry', as: :source
 
     validates :payment, presence: true
     validates :reason, presence: true
@@ -12,9 +12,6 @@ module Spree
     validates :amount, presence: true, numericality: { greater_than: 0 }
 
     validate :amount_is_less_than_or_equal_to_allowed_amount, on: :create
-
-    after_create :perform!
-    after_create :create_log_entry
 
     scope :non_reimbursement, -> { where(reimbursement_id: nil) }
 
@@ -33,21 +30,23 @@ module Spree
       payment.payment_method.name
     end
 
-    private
-
-    # attempts to perform the refund.
-    # raises an error if the refund fails.
+    # Sends the refund to the gateway. Called by Spree::Payments.create_refund!
+    # once the refund is persisted; raises if the gateway rejects it. The
+    # order is brought up to date by the subscribers of `refund.created`.
     def perform!
       return true if transaction_id.present?
 
       credit_cents = Spree::Money.new(amount.to_f, currency: payment.currency).money.cents
 
-      @response = process!(credit_cents)
+      response = process!(credit_cents)
 
-      self.transaction_id = @response.authorization
+      self.transaction_id = response.authorization
       update_columns(transaction_id: transaction_id)
-      update_order
+      log_entries.create!(details: response.to_yaml)
+      Spree::Payments::Publisher.publish('refund.created', event_payload)
     end
+
+    private
 
     # return an activemerchant response object if successful or else raise an error
     def process!(credit_cents)
@@ -69,18 +68,21 @@ module Spree
       raise Core::GatewayError.new(Spree.t(:unable_to_connect_to_gateway))
     end
 
-    def create_log_entry
-      log_entries.create!(details: @response.to_yaml)
-    end
-
     def amount_is_less_than_or_equal_to_allowed_amount
       if amount > payment.credit_allowed
         errors.add(:amount, :greater_than_allowed)
       end
     end
 
-    def update_order
-      payment.order.updater.update
+    def event_payload
+      {
+        'refund_id' => id,
+        'payment_id' => payment_id,
+        'payment_number' => payment.number,
+        'order_number' => payment.order_number,
+        'amount' => amount.to_s,
+        'transaction_id' => transaction_id
+      }
     end
   end
 end

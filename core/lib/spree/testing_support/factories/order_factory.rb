@@ -67,8 +67,6 @@ FactoryGirl.define do
             order: order,
             state: order.payment_state
           })
-
-          order.payments.reload
         end
       end
 

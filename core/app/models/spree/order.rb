@@ -64,7 +64,8 @@ module Spree
     belongs_to :store, class_name: 'Spree::Store'
     has_many :state_changes, as: :stateful
     has_many :line_items, -> { order(:created_at, :id) }, dependent: :destroy, inverse_of: :order
-    has_many :payments, dependent: :destroy, inverse_of: :order
+    # Payments and refunds belong to the Payments bounded context and are
+    # reached through the Spree::Payments facade, not through an association.
     has_many :return_authorizations, dependent: :destroy, inverse_of: :order
     has_many :reimbursements, inverse_of: :order
     has_many :adjustments, -> { order(:created_at) }, as: :adjustable, inverse_of: :adjustable, dependent: :destroy
@@ -73,7 +74,6 @@ module Spree
     has_many :inventory_units, inverse_of: :order
     has_many :products, through: :variants
     has_many :variants, through: :line_items
-    has_many :refunds, through: :payments
     has_many :all_adjustments,
              class_name: 'Spree::Adjustment',
              foreign_key: :order_id,
@@ -96,7 +96,6 @@ module Spree
     accepts_nested_attributes_for :line_items
     accepts_nested_attributes_for :bill_address
     accepts_nested_attributes_for :ship_address
-    accepts_nested_attributes_for :payments
     accepts_nested_attributes_for :shipments
 
     # Needs to happen before save_permalink is called
@@ -108,6 +107,7 @@ module Spree
 
     before_create :create_token
     before_create :link_by_email
+    after_destroy :destroy_payments
 
     validates :email, presence: true, if: :require_email
     validates :email, email: true, allow_blank: true
@@ -208,6 +208,12 @@ module Spree
     # own application if you require additional steps before allowing a checkout.
     def checkout_allowed?
       line_items.count > 0
+    end
+
+    # @return [ActiveRecord::Relation<Spree::Payment>] use the Spree::Payments
+    #   facade for anything more specific than listing.
+    def payments
+      Spree::Payments.payments_for(self)
     end
 
     # Is this a free order in which case the payment step should be skipped
@@ -369,7 +375,7 @@ module Spree
     end
 
     def refund_total
-      payments.flat_map(&:refunds).sum(&:amount)
+      Spree::Payments.refund_total_for(self)
     end
 
     def name
@@ -383,13 +389,11 @@ module Spree
     end
 
     def credit_cards
-      credit_card_ids = payments.from_credit_card.pluck(:source_id).uniq
-      CreditCard.where(id: credit_card_ids)
+      CreditCard.where(id: Spree::Payments.credit_card_ids_for(self))
     end
 
     def valid_credit_cards
-      credit_card_ids = payments.from_credit_card.valid.pluck(:source_id).uniq
-      CreditCard.where(id: credit_card_ids)
+      CreditCard.where(id: Spree::Payments.valid_credit_card_ids_for(self))
     end
 
     # Finalizes an in progress order after checkout is complete.
@@ -568,7 +572,7 @@ module Spree
     end
 
     def is_risky?
-      payments.risky.count > 0
+      Spree::Payments.risky_payments_count_for(self) > 0
     end
 
     def canceled_by(user)
@@ -599,8 +603,8 @@ module Spree
     end
 
     def has_non_reimbursement_related_refunds?
-      refunds.non_reimbursement.exists? ||
-        payments.offset_payment.exists? # how old versions of spree stored refunds
+      Spree::Payments.any_non_reimbursement_refunds_for?(self) ||
+        Spree::Payments.any_offset_payments_for?(self) # how old versions of spree stored refunds
     end
 
     def token
@@ -633,44 +637,33 @@ module Spree
 
     def add_store_credit_payments
       return if user.nil?
-      return if payments.store_credits.checkout.empty? && user.total_available_store_credit.zero?
+      return if Spree::Payments.checkout_store_credit_payments_for(self).empty? && user.total_available_store_credit.zero?
 
-      payments.store_credits.checkout.each(&:invalidate!)
+      Spree::Payments.invalidate_payments!(Spree::Payments.checkout_store_credit_payments_for(self))
 
-      # this can happen when multiple payments are present, auto_capture is
-      # turned off, and one of the payments fails when the user tries to
-      # complete the order, which sends the order back to the 'payment' state.
-      authorized_total = payments.pending.sum(:amount)
+      # An authorized total can happen when multiple payments are present,
+      # auto_capture is turned off, and one of the payments fails when the user
+      # tries to complete the order, which sends the order back to the
+      # 'payment' state.
+      remaining_total = outstanding_balance - Spree::Payments.pending_authorized_total_for(self)
 
-      remaining_total = outstanding_balance - authorized_total
+      user.store_credits.order_by_priority.each do |credit|
+        break if remaining_total.zero?
+        next if credit.amount_remaining.zero?
 
-      if user.store_credits.any?
-        payment_method = Spree::PaymentMethod::StoreCredit.first
-
-        user.store_credits.order_by_priority.each do |credit|
-          break if remaining_total.zero?
-          next if credit.amount_remaining.zero?
-
-          amount_to_take = [credit.amount_remaining, remaining_total].min
-          payments.create!(source: credit,
-                           payment_method: payment_method,
-                           amount: amount_to_take,
-                           state: 'checkout',
-                           response_code: credit.generate_authorization_code)
-          remaining_total -= amount_to_take
-        end
+        amount_to_take = [credit.amount_remaining, remaining_total].min
+        Spree::Payments.create_store_credit_payment!(self, credit, amount_to_take)
+        remaining_total -= amount_to_take
       end
 
-      other_payments = payments.checkout.not_store_credits
+      other_payments = Spree::Payments.checkout_non_store_credit_payments_for(self)
       if remaining_total.zero?
-        other_payments.each(&:invalidate!)
+        Spree::Payments.invalidate_payments!(other_payments)
       elsif other_payments.size == 1
-        other_payments.first.update_attributes!(amount: remaining_total)
+        Spree::Payments.update_payment_amount!(other_payments.first, remaining_total)
       end
 
-      payments.reset
-
-      if payments.where(state: %w(checkout pending)).sum(:amount) != total
+      if Spree::Payments.in_progress_total_for(self) != total
         errors.add(:base, Spree.t("store_credit.errors.unable_to_fund")) && (return false)
       end
     end
@@ -692,7 +685,7 @@ module Spree
 
     def total_applicable_store_credit
       if confirm? || complete?
-        payments.store_credits.valid.sum(:amount)
+        Spree::Payments.valid_store_credit_total_for(self)
       else
         [total, (user.try(:total_available_store_credit) || 0.0)].min
       end
@@ -761,8 +754,12 @@ module Spree
 
     def after_cancel
       shipments.each(&:cancel!)
-      payments.completed.each(&:cancel!)
-      payments.store_credits.pending.each(&:void_transaction!)
+      Spree::Payments.cancel_completed_payments!(self)
+      Spree::Payments.void_pending_store_credit_payments!(self)
+    end
+
+    def destroy_payments
+      Spree::Payments.destroy_payments_for!(self)
 
       send_cancel_email
       update!

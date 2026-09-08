@@ -120,6 +120,28 @@ module Spree
         Migrations.new(config, engine_name).check
       end
 
+      # Order-side reactions to Payments domain events. Applications may
+      # register their own subscribers with Spree::Payments.subscribe.
+      config.to_prepare do
+        Spree::Payments.reset_subscriptions!
+        Spree::Payments.subscribe(
+          'payment.completed', 'payment.void', 'payment.failed', 'payment.invalid', 'refund.created',
+          Spree::Payments::Subscribers::OrderRecalculation.new
+        )
+        Spree::Payments.subscribe(
+          'payment.updated',
+          Spree::Payments::Subscribers::CompletedOrderRecalculation.new
+        )
+        Spree::Payments.subscribe(
+          'payment.processing', 'payment.failed', 'payment.pending', 'payment.completed', 'payment.void', 'payment.invalid',
+          Spree::Payments::Subscribers::PaymentStateChangeRecorder.new
+        )
+        Spree::Payments.subscribe(
+          'payment.created',
+          Spree::Payments::Subscribers::StoreCreditEligibility.new
+        )
+      end
+
       # Load in mailer previews for apps to use in development.
       # We need to make sure we call `Preview.all` before requiring our
       # previews, otherwise any previews the app attempts to add need to be

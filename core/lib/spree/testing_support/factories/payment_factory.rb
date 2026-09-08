@@ -29,7 +29,7 @@ FactoryGirl.define do
     end
 
     initialize_with do
-      order.payments.new(attributes)
+      Spree::Payment.new(attributes)
     end
   end
 

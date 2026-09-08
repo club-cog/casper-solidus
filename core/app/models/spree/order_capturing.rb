@@ -1,3 +1,6 @@
+# Configuration and entry point for capturing an order's payments. The
+# capture itself runs inside the Payments context, behind the
+# {Spree::Payments} facade.
 class Spree::OrderCapturing
   # Allows for prioritizing payment methods in the order to be captured
   class_attribute :sorted_payment_method_classes
@@ -16,30 +19,7 @@ class Spree::OrderCapturing
   end
 
   def capture_payments
-    return if @order.paid?
-
-    Spree::OrderMutex.with_lock!(@order) do
-      uncaptured_amount = @order.display_total.cents
-
-      sorted_payments(@order).each do |payment|
-        amount = [uncaptured_amount, payment.money.cents].min
-
-        if amount > 0
-          payment.capture!(amount)
-          uncaptured_amount -= amount
-        elsif Spree::OrderCapturing.void_unused_payments
-          payment.void_transaction!
-        end
-      end
-    end
-  end
-
-  private
-
-  def sorted_payments(order)
-    order.payments.pending.sort_by do |p|
-      [@sorted_payment_method_classes.index(p.payment_method.class), p.id]
-    end
+    Spree::Payments.capture_order!(@order, @sorted_payment_method_classes)
   end
 end
 

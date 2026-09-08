@@ -321,7 +321,7 @@ module Spree
             builder = Spree::Config.default_payment_builder_class.new(self)
 
             if payment = builder.build
-              payments << payment
+              payment.save!
 
               if bill_address.nil?
                 # this is one of 2 places still using User#bill_address
@@ -336,7 +336,7 @@ module Spree
           def process_payments_before_complete
             return if !payment_required?
 
-            if payments.valid.empty?
+            unless Spree::Payments.any_valid_payments_for?(self)
               errors.add(:base, Spree.t(:no_payment_found))
               return false
             end
